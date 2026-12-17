@@ -131,7 +131,8 @@ public class OrderService : IOrderService
         }
         catch (DbUpdateConcurrencyException)
         {
-            return OrderResult.Failure(OrderError.Conflict, $"Order {id} was changed by someone else. Reload it and try again.");
+            return OrderResult.Failure(OrderError.Conflict,
+                $"Order {id} was changed by someone else. Reload it and try again.");
         }
 
         return OrderResult.Success(OrderResponse.FromOrder(order));
