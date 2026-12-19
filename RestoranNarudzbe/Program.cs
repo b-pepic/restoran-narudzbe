@@ -35,6 +35,7 @@ builder.Services.AddDbContext<AppDbContext>(options =>
         .UseSnakeCaseNamingConvention()
         .UseSeeding(SeedData.Seed));
 builder.Services.AddScoped<IOrderService, OrderService>();
+builder.Services.AddSingleton<IOrderNotifier, SignalROrderNotifier>();
 
 var app = builder.Build();
 
