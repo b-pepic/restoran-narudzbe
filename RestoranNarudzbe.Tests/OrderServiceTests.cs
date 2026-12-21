@@ -8,6 +8,7 @@ namespace RestoranNarudzbe.Tests;
 public class OrderServiceTests : IClassFixture<PostgresFixture>, IAsyncLifetime
 {
     private readonly PostgresFixture _fixture;
+    private readonly FakeOrderNotifier _notifier = new();
 
     public OrderServiceTests(PostgresFixture fixture)
     {
@@ -31,7 +32,7 @@ public class OrderServiceTests : IClassFixture<PostgresFixture>, IAsyncLifetime
         var pizza = await AddMenuItemAsync("Margherita", 8.50m);
 
         await using var db = _fixture.CreateContext();
-        var service = new OrderService(db);
+        var service = new OrderService(db, _notifier);
 
         var result = await service.CreateOrderAsync(CreateRequest(3, pizza.Id, quantity: 2));
 
@@ -49,6 +50,9 @@ public class OrderServiceTests : IClassFixture<PostgresFixture>, IAsyncLifetime
         var savedItem = Assert.Single(savedOrder.Items);
         Assert.Equal("Margherita", savedItem.Name);
         Assert.Equal(8.50m, savedItem.UnitPrice);
+
+        var notifiedOrder = Assert.Single(_notifier.CreatedOrders);
+        Assert.Equal(result.Order.Id, notifiedOrder.Id);
     }
 
     [Fact]
@@ -57,7 +61,7 @@ public class OrderServiceTests : IClassFixture<PostgresFixture>, IAsyncLifetime
         var pizza = await AddMenuItemAsync("Margherita", 8.50m);
 
         await using var db = _fixture.CreateContext();
-        var service = new OrderService(db);
+        var service = new OrderService(db, _notifier);
 
         var result = await service.CreateOrderAsync(CreateRequest(40, pizza.Id));
 
@@ -65,6 +69,8 @@ public class OrderServiceTests : IClassFixture<PostgresFixture>, IAsyncLifetime
 
         await using var checkDb = _fixture.CreateContext();
         Assert.False(await checkDb.Orders.AnyAsync());
+
+        Assert.Empty(_notifier.CreatedOrders);
     }
 
     [Fact]
@@ -73,11 +79,13 @@ public class OrderServiceTests : IClassFixture<PostgresFixture>, IAsyncLifetime
         await AddTableAsync(3);
 
         await using var db = _fixture.CreateContext();
-        var service = new OrderService(db);
+        var service = new OrderService(db, _notifier);
 
         var result = await service.CreateOrderAsync(CreateRequest(3, 99999));
 
         Assert.Equal(OrderError.Invalid, result.Error);
+
+        Assert.Empty(_notifier.CreatedOrders);
     }
 
     [Fact]
@@ -87,11 +95,13 @@ public class OrderServiceTests : IClassFixture<PostgresFixture>, IAsyncLifetime
         var fish = await AddMenuItemAsync("Brancin", 24.00m, isAvailable: false);
 
         await using var db = _fixture.CreateContext();
-        var service = new OrderService(db);
+        var service = new OrderService(db, _notifier);
 
         var result = await service.CreateOrderAsync(CreateRequest(3, fish.Id));
 
         Assert.Equal(OrderError.Invalid, result.Error);
+
+        Assert.Empty(_notifier.CreatedOrders);
     }
 
     [Fact]
@@ -100,7 +110,7 @@ public class OrderServiceTests : IClassFixture<PostgresFixture>, IAsyncLifetime
         var orderId = await CreateTestOrderAsync();
 
         await using var db = _fixture.CreateContext();
-        var service = new OrderService(db);
+        var service = new OrderService(db, _notifier);
 
         var result = await service.ChangeStatusAsync(orderId, OrderStatus.InProgress);
 
@@ -109,6 +119,9 @@ public class OrderServiceTests : IClassFixture<PostgresFixture>, IAsyncLifetime
         await using var checkDb = _fixture.CreateContext();
         var savedOrder = await checkDb.Orders.SingleAsync(x => x.Id == orderId);
         Assert.Equal(OrderStatus.InProgress, savedOrder.Status);
+
+        var change = Assert.Single(_notifier.StatusChanges);
+        Assert.Equal((orderId, OrderStatus.InProgress), change);
     }
 
     [Fact]
@@ -117,7 +130,7 @@ public class OrderServiceTests : IClassFixture<PostgresFixture>, IAsyncLifetime
         var orderId = await CreateTestOrderAsync();
 
         await using var db = _fixture.CreateContext();
-        var service = new OrderService(db);
+        var service = new OrderService(db, _notifier);
 
         var result = await service.ChangeStatusAsync(orderId, OrderStatus.Ready);
 
@@ -126,17 +139,21 @@ public class OrderServiceTests : IClassFixture<PostgresFixture>, IAsyncLifetime
         await using var checkDb = _fixture.CreateContext();
         var savedOrder = await checkDb.Orders.SingleAsync(x => x.Id == orderId);
         Assert.Equal(OrderStatus.New, savedOrder.Status);
+
+        Assert.Empty(_notifier.StatusChanges);
     }
 
     [Fact]
     public async Task ChangeStatusAsync_OrderDoesNotExist_ReturnsNotFound()
     {
         await using var db = _fixture.CreateContext();
-        var service = new OrderService(db);
+        var service = new OrderService(db, _notifier);
 
         var result = await service.ChangeStatusAsync(99999, OrderStatus.InProgress);
 
         Assert.Equal(OrderError.NotFound, result.Error);
+
+        Assert.Empty(_notifier.StatusChanges);
     }
 
     [Fact]
@@ -150,7 +167,7 @@ public class OrderServiceTests : IClassFixture<PostgresFixture>, IAsyncLifetime
         await using var otherDb = _fixture.CreateContext();
         await otherDb.Database.ExecuteSqlAsync($"UPDATE orders SET status = 4 WHERE id = {orderId}");
 
-        var service = new OrderService(db);
+        var service = new OrderService(db, _notifier);
         var result = await service.ChangeStatusAsync(orderId, OrderStatus.InProgress);
 
         Assert.Equal(OrderError.Conflict, result.Error);
@@ -158,6 +175,8 @@ public class OrderServiceTests : IClassFixture<PostgresFixture>, IAsyncLifetime
         await using var checkDb = _fixture.CreateContext();
         var savedOrder = await checkDb.Orders.SingleAsync(x => x.Id == orderId);
         Assert.Equal(OrderStatus.Cancelled, savedOrder.Status);
+
+        Assert.Empty(_notifier.StatusChanges);
     }
 
     private async Task AddTableAsync(int number)
@@ -196,7 +215,7 @@ public class OrderServiceTests : IClassFixture<PostgresFixture>, IAsyncLifetime
         var pizza = await AddMenuItemAsync("Margherita", 8.50m);
 
         await using var db = _fixture.CreateContext();
-        var service = new OrderService(db);
+        var service = new OrderService(db, new FakeOrderNotifier());
         var result = await service.CreateOrderAsync(CreateRequest(3, pizza.Id));
         return result.Order!.Id;
     }

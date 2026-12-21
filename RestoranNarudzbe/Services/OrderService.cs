@@ -8,10 +8,12 @@ namespace RestoranNarudzbe.Services;
 public class OrderService : IOrderService
 {
     private readonly AppDbContext _db;
+    private readonly IOrderNotifier _notifier;
 
-    public OrderService(AppDbContext db)
+    public OrderService(AppDbContext db, IOrderNotifier notifier)
     {
         _db = db;
+        _notifier = notifier;
     }
 
     public async Task<List<OrderResponse>> GetAllAsync(OrderStatus? status, int? tableNumber)
@@ -101,7 +103,11 @@ public class OrderService : IOrderService
         _db.Orders.Add(order);
         await _db.SaveChangesAsync();
 
-        return OrderResult.Success(OrderResponse.FromOrder(order));
+        var orderResponse = OrderResponse.FromOrder(order);
+
+        await _notifier.OrderCreatedAsync(orderResponse);
+
+        return OrderResult.Success(orderResponse);
     }
 
     public async Task<OrderResult> ChangeStatusAsync(int id, OrderStatus newStatus)
@@ -134,6 +140,8 @@ public class OrderService : IOrderService
             return OrderResult.Failure(OrderError.Conflict,
                 $"Order {id} was changed by someone else. Reload it and try again.");
         }
+
+        await _notifier.OrderStatusChangedAsync(id, newStatus);
 
         return OrderResult.Success(OrderResponse.FromOrder(order));
     }
